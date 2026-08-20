@@ -28,6 +28,19 @@ def approx_tokens(text: str) -> int:
     return max(1, len(re.findall(r"\S+", text)))
 
 
+def _word_prefix_overlap(a: str, b: str) -> bool:
+    """¿``a`` y ``b`` comparten un prefijo de PALABRAS (no de caracteres)?
+
+    El cache real de los providers opera sobre tokens (BPE), no caracteres:
+    "the quick brown" NO es prefijo de "the quick brownie fox" (brown !=
+    brownie). Comparar substrings char-level produce falsos positivos de
+    cache (bug cazado en auditoría 2026-08-20, test de regresión incluido).
+    """
+    aw = a.split()
+    bw = b.split()
+    return bw[: len(aw)] == aw or aw[: len(bw)] == bw
+
+
 class MockProvider:
     """Provider sintético con cache por dominio (sin red, determinista).
 
@@ -64,7 +77,7 @@ class MockProvider:
             if prompt == prev:
                 cached = n_tokens
                 break
-            if prev.startswith(prompt) or prompt.startswith(prev):
+            if _word_prefix_overlap(prev, prompt):
                 cached = min(n_tokens, approx_tokens(prev))
                 break
 

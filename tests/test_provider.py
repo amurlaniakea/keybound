@@ -45,6 +45,17 @@ def test_prefix_share_partial() -> None:
     assert cached == 3  # tokens del prefijo compartido
 
 
+def test_prefix_no_false_positive_on_partial_word() -> None:
+    """Regresión (auditoría 2026-08-20): el matching es por PALABRAS, no
+    caracteres. 'the quick brown' NO es prefijo de 'the quick brownie fox'
+    (brown != brownie) -> cached debe ser 0, no 3."""
+    p = MockProvider()
+    p.complete("principal", None, "the quick brown")
+    n, cached = p.complete("principal", None, "the quick brownie fox")
+    assert n == 4
+    assert cached == 0
+
+
 def test_observations_recorded() -> None:
     p = MockProvider()
     p.complete("principal", None, "x")
