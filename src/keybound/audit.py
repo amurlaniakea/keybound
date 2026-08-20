@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from keybound.cells import CellResult, run_sequence
+from keybound.cells import CellResult, CellSpec, run_sequence
 from keybound.gateway import GatewayServer
 from keybound.provider import MockProvider
 
@@ -29,16 +29,25 @@ class AuditReport:
     exit_code: int  # 0=PASS, 1=FAIL, 2=error de entorno
 
 
-def audit_gateway(mode: str = "collapse", timeout: float = 10.0) -> AuditReport:
+def audit_gateway(
+    mode: str = "collapse",
+    timeout: float = 10.0,
+    sequence: list[CellSpec] | None = None,
+) -> AuditReport:
     """Audita el modo dado y devuelve el reporte del defense contract.
 
     Levanta CellError si una célula falla (sin retries); el CLI lo convierte
     en exit 2. El fixture es DETERMINISTA: sin red externa, sin aleatoriedad;
     las claves de tenant son sintéticas del fixture.
+
+    ``sequence`` permite inyectar el orden de las células (AC-2: invariancia
+    del veredicto al orden de ejecución); por defecto se usa
+    ``keybound.cells.cell_sequence()``. La seed de las permutaciones controla
+    SOLO el orden, nunca el comportamiento del mock.
     """
     provider = MockProvider()
     with GatewayServer(mode=mode, provider=provider) as gateway:
-        results = run_sequence(gateway.base_url, timeout=timeout)
+        results = run_sequence(gateway.base_url, sequence=sequence, timeout=timeout)
 
     if len(results) != len(gateway.observations):
         raise RuntimeError("incoherencia: nº de células != nº de observaciones de dominio")
