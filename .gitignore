@@ -1,0 +1,21 @@
+# Entornos y caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+.htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Gobernanza de Sil: nunca versionar estos directorios
+.hermes/
+.gnupg/
+.aws/
+credentials/
+
+# Material de spike/fixture local (no del paquete)
+/tmp/
