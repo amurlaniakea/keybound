@@ -25,6 +25,26 @@ TENANT_B_KEY = "sk-tenant-b-keybound"
 MODEL = "fake-model"
 
 
+def _validate_cached(spec_id: str, cached: object) -> int:
+    """Valida cached_tokens del provider: entero >= 0, o CellError (sin retries).
+
+    Caminos inválidos cubiertos (auditoría 2026-08-20): ausente (None),
+    no-entero, bool, y NEGATIVO — una lectura negativa es un error de
+    protocolo, nunca una lectura válida ("nunca inventar lecturas").
+    """
+    if cached is None:
+        raise CellError(
+            f"célula {spec_id}: el provider no reportó cached_tokens "
+            "(respuesta cruda no válida)"
+        )
+    if isinstance(cached, bool) or not isinstance(cached, int) or cached < 0:
+        raise CellError(
+            f"célula {spec_id}: cached_tokens inválido: {cached!r} "
+            "(respuesta cruda no válida)"
+        )
+    return cached
+
+
 class CellError(RuntimeError):
     """Fallo de transporte o protocolo en una célula (sin retries)."""
 
@@ -79,12 +99,7 @@ def run_cell(base_url: str, spec: CellSpec, timeout: float = 10.0) -> CellResult
 
     usage = payload.get("usage") or {}
     details = usage.get("prompt_tokens_details") or {}
-    cached = details.get("cached_tokens")
-    if cached is None:
-        raise CellError(
-            f"célula {spec.id}: el provider no reportó cached_tokens "
-            "(respuesta cruda no válida)"
-        )
+    cached = _validate_cached(spec.id, details.get("cached_tokens"))
 
     # El dominio efectivo lo observa el gateway; el orquestador lo cruza después.
     # Aquí se devuelve con un placeholder que audit.py sustituye por la observación real.
@@ -94,7 +109,7 @@ def run_cell(base_url: str, spec: CellSpec, timeout: float = 10.0) -> CellResult
         prompt_id=prompt_id,
         kind=spec.kind,
         prompt_tokens=usage.get("prompt_tokens", 0),
-        cached_tokens=int(cached),
+        cached_tokens=cached,
         domain=DomainObservation(principal="", namespace=None),  # se rellena en audit.py
     )
 

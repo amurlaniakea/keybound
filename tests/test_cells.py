@@ -52,3 +52,65 @@ def test_cell_error_no_retries() -> None:
     """Fallo de transporte -> CellError (las células formales no reintentan)."""
     with pytest.raises(CellError, match="sin retries"):
         run_sequence("http://127.0.0.1:1")  # puerto cerrado
+
+
+def test_negative_cached_tokens_is_protocol_error() -> None:
+    """Regresión (auditoría 2026-08-20): cached_tokens NEGATIVO no es una
+    lectura válida -> CellError (antes: -3 pasaba como lectura y podía dar
+    PASS con valores absurdos)."""
+    from keybound.gateway import GatewayServer
+    from keybound.provider import MockProvider
+
+    broken = MockProvider()
+    broken.complete = lambda principal, namespace, prompt: (5, -3)  # type: ignore[method-assign]
+    with GatewayServer(mode="collapse", provider=broken) as gw:
+        with pytest.raises(CellError, match="cached_tokens inválido"):
+            run_sequence(gw.base_url)
+
+
+def test_non_int_cached_tokens_is_protocol_error() -> None:
+    """cached_tokens no-entero (str) -> CellError, no ValueError/TypeError."""
+    from keybound.gateway import GatewayServer
+    from keybound.provider import MockProvider
+
+    broken = MockProvider()
+    broken.complete = lambda principal, namespace, prompt: (5, "abc")  # type: ignore[method-assign]
+    with GatewayServer(mode="collapse", provider=broken) as gw:
+        with pytest.raises(CellError, match="cached_tokens inválido"):
+            run_sequence(gw.base_url)
+
+
+def test_missing_details_is_protocol_error() -> None:
+    """Regresión: payload SIN prompt_tokens_details (no solo cached missing)
+    -> CellError con el mensaje canónico "no reportó cached_tokens"."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from keybound.cells import cell_sequence, run_cell
+
+    class _NoDetails(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", 0))
+            self.rfile.read(length)
+            body = json.dumps(
+                {"usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _NoDetails)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(CellError, match="no reportó cached_tokens"):
+            run_cell(f"http://127.0.0.1:{httpd.server_address[1]}", cell_sequence()[0])
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
