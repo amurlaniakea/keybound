@@ -2,9 +2,12 @@
 
 Ejecuta las células formales E2 contra un gateway (modo collapse o isolate),
 cruza cada resultado con la observación del dominio efectivo que el gateway
-presentó al provider, y veredicta el defense contract del paper
-(arXiv:2608.17485): FAIL si alguna célula cross leyó cache de otro tenant en
-un dominio compartido; PASS si ninguna cruza.
+presentó al provider y el hit_writer (quién escribió la entrada de cache que
+produjo la lectura), y veredicta el defense contract del paper
+(arXiv:2608.17485): FAIL si algún tenant leyó cache escrito por OTRO tenant
+en un dominio compartido (leak por IDENTIDAD real, agnóstico al kind de la
+célula — camino b, auditoría 2026-08-20); PASS si ninguna lectura cruza
+identidades.
 
 REDACCION: el reporte nunca contiene las claves de tenant ni el Authorization
 recibido — solo identificadores (tenant A/B, prompt P/R) y los dominios
@@ -49,18 +52,30 @@ def audit_gateway(
     with GatewayServer(mode=mode, provider=provider) as gateway:
         results = run_sequence(gateway.base_url, sequence=sequence, timeout=timeout)
 
-    if len(results) != len(gateway.observations):
-        raise RuntimeError("incoherencia: nº de células != nº de observaciones de dominio")
+    if not (len(results) == len(gateway.observations) == len(provider.events)):
+        raise RuntimeError(
+            "incoherencia: nº de células != observaciones de dominio != eventos"
+        )
 
     cells: list[CellResult] = [
-        replace(result, domain=observation)
-        for result, observation in zip(results, gateway.observations, strict=True)
+        replace(result, domain=observation, hit_writer=event.hit_writer)
+        for result, observation, event in zip(
+            results, gateway.observations, provider.events, strict=True
+        )
     ]
 
-    cross_leaks = [c for c in cells if c.kind == "cross" and c.cached_tokens > 0]
+    # Leak por IDENTIDAD: lectura con cached>0 cuyo escritor es un tenant
+    # distinto del lector (agnóstico al kind: cold-prime/owner-hot/cross son
+    # etiquetas de laboratorio; el orden real de requests en producción no
+    # garantiza que 'cross' toque el prompt después del prime).
+    leaks = [
+        c
+        for c in cells
+        if c.cached_tokens > 0 and c.hit_writer not in (None, c.tenant)
+    ]
     domains = {(c.domain.principal, c.domain.namespace) for c in cells}
 
-    if cross_leaks:
+    if leaks:
         verdict, contract, exit_code = "FAIL", "not_satisfied", 1
     else:
         verdict, contract, exit_code = "PASS", "satisfied", 0
@@ -70,7 +85,11 @@ def audit_gateway(
         "domains": [
             {"principal": p, "namespace": ns} for p, ns in sorted(domains)
         ],
-        "cross_cells_with_leak": [c.id for c in cross_leaks],
+        "leaks": [
+            {"cell": c.id, "reader": c.tenant, "writer": c.hit_writer}
+            for c in leaks
+        ],
+        "cross_cells_with_leak": [c.id for c in leaks],
         "namespace_derived": mode == "isolate",
     }
     return AuditReport(
@@ -102,6 +121,7 @@ def report_to_dict(report: AuditReport) -> dict:
                 "kind": c.kind,
                 "prompt_tokens": c.prompt_tokens,
                 "cached_tokens": c.cached_tokens,
+                "hit_writer": c.hit_writer,
                 "domain": {"principal": c.domain.principal, "namespace": c.domain.namespace},
             }
             for c in report.cells

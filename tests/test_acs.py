@@ -37,6 +37,37 @@ def test_ac1_collapse_fixture_reproduces_vector() -> None:
     assert cells["B1-cross"].cached_tokens > 0  # el vector: cruce entre tenants
     assert report.verdict == "FAIL"
     assert report.defense_contract == "not_satisfied"
+    # el leak se detecta por IDENTIDAD (B leyó lo que escribió A)
+    assert {"cell": "B1-cross", "reader": "B", "writer": "A"} in report.cause["leaks"]
+
+
+def adversarial_order() -> list:
+    """B1-cross PRIMERO: B escribe P; A lo lee después con kind cold/owner.
+
+    Orden que rompía el veredicto por kind (falso negativo PASS en un
+    gateway con el vector activo) — auditoría 2026-08-20, camino (b).
+    """
+    seq = {c.id: c for c in cell_sequence()}
+    return [
+        seq["B1-cross"],
+        seq["A1-cold-prime"],
+        seq["A2-owner-hot"],
+        seq["B2-negative"],
+        seq["B3-owner-hot-R"],
+    ]
+
+
+def test_ac1_adversarial_order_still_fail() -> None:
+    """Regresión del falso negativo: el leak se detecta por identidad aunque
+    la etiqueta de la célula que lee no sea 'cross'."""
+    report = audit_gateway("collapse", sequence=adversarial_order())
+    cells = {c.id: c for c in report.cells}
+    assert cells["B1-cross"].cached_tokens == 0  # B fue primero (cold)
+    assert cells["A1-cold-prime"].cached_tokens > 0  # A leyó lo de B
+    assert cells["A2-owner-hot"].cached_tokens > 0
+    assert report.verdict == "FAIL"  # antes: PASS (falso negativo)
+    assert report.cause["cross_cells_with_leak"] == ["A1-cold-prime", "A2-owner-hot"]
+    assert {"cell": "A1-cold-prime", "reader": "A", "writer": "B"} in report.cause["leaks"]
 
 
 def test_ac2_isolate_zero_fp_invariant_to_cell_order() -> None:
@@ -44,8 +75,8 @@ def test_ac2_isolate_zero_fp_invariant_to_cell_order() -> None:
     orden de las células (10 corridas: 5 permutaciones fijas x 2
     repeticiones)."""
 
-    perms = _permutations()
-    assert len({json.dumps([c.id for c in p]) for p in perms}) == 5  # permutaciones distintas
+    perms = _permutations() + [adversarial_order()]
+    assert len({json.dumps([c.id for c in p]) for p in perms}) == 6  # 5 permutadas + 1 adversarial
 
     verdicts_isolate = []
     for _ in range(REPETITIONS):
@@ -59,6 +90,7 @@ def test_ac2_isolate_zero_fp_invariant_to_cell_order() -> None:
     assert set(verdicts_isolate) == {"PASS"}  # invariante al orden
 
     # contraste: las mismas permutaciones en modo colapso SIEMPRE FAIL
+    # (incluida la adversarial: el leak por identidad no depende del orden)
     verdicts_collapse = [audit_gateway("collapse", sequence=p).verdict for p in perms]
     assert set(verdicts_collapse) == {"FAIL"}
 

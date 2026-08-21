@@ -62,7 +62,7 @@ def test_negative_cached_tokens_is_protocol_error() -> None:
     from keybound.provider import MockProvider
 
     broken = MockProvider()
-    broken.complete = lambda principal, namespace, prompt: (5, -3)  # type: ignore[method-assign]
+    broken.complete = lambda principal, namespace, prompt, writer=None: (5, -3, None)  # type: ignore[method-assign]
     with GatewayServer(mode="collapse", provider=broken) as gw:
         with pytest.raises(CellError, match="cached_tokens inválido"):
             run_sequence(gw.base_url)
@@ -74,7 +74,7 @@ def test_non_int_cached_tokens_is_protocol_error() -> None:
     from keybound.provider import MockProvider
 
     broken = MockProvider()
-    broken.complete = lambda principal, namespace, prompt: (5, "abc")  # type: ignore[method-assign]
+    broken.complete = lambda principal, namespace, prompt, writer=None: (5, "abc", None)  # type: ignore[method-assign]
     with GatewayServer(mode="collapse", provider=broken) as gw:
         with pytest.raises(CellError, match="cached_tokens inválido"):
             run_sequence(gw.base_url)

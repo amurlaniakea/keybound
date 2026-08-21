@@ -17,6 +17,8 @@ def test_collapse_verdict_fail() -> None:
     assert report.cause["domain_count"] == 1  # dominio único: colapso
     assert "B1-cross" in report.cause["cross_cells_with_leak"]
     assert report.cause["namespace_derived"] is False
+    # veredicto por IDENTIDAD: B leyó lo que escribió A
+    assert {"cell": "B1-cross", "reader": "B", "writer": "A"} in report.cause["leaks"]
 
 
 def test_isolate_verdict_pass() -> None:
@@ -76,7 +78,7 @@ def test_cell_error_propagates() -> None:
     from keybound.provider import MockProvider
 
     broken = MockProvider()
-    broken.complete = lambda principal, namespace, prompt: (5, None)  # type: ignore[method-assign]
+    broken.complete = lambda principal, namespace, prompt, writer=None: (5, None, None)  # type: ignore[method-assign]
     with GatewayServer(mode="collapse", provider=broken) as gw:
         from keybound.cells import run_sequence
 

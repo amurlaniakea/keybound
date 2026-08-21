@@ -41,49 +41,85 @@ def _word_prefix_overlap(a: str, b: str) -> bool:
     return bw[: len(aw)] == aw or aw[: len(bw)] == bw
 
 
+@dataclass(frozen=True)
+class ProviderEvent:
+    """Registro de una request procesada (para el veredicto por IDENTIDAD).
+
+    ``hit_writer`` es el tenant que escribió la entrada de cache que produjo
+    el hit (None si la lectura fue cold). El veredicto del auditor es
+    agnóstico al kind de la célula: un leak real es cualquier lectura con
+    cached>0 cuyo hit_writer != tenant del lector.
+    """
+
+    reader: str
+    prompt: str
+    cached_tokens: int
+    hit_writer: str | None
+
+
 class MockProvider:
     """Provider sintético con cache por dominio (sin red, determinista).
 
-    El dominio efectivo es ``(principal, namespace)`` serializado. El lookup
-    ocurre ANTES del write (las células formales del paper no admiten retries
-    y el orden lookup→write define la lectura del mismo request).
+    El dominio efectivo es ``(principal, namespace)`` serializado. El pool de
+    cada dominio trackea QUIÉN escribió cada entrada (``(prompt, writer)``)
+    para que el auditor pueda detectar el leak por identidad real (camino b,
+    auditoría 2026-08-20): un leak es una lectura con cached>0 cuyo escritor
+    es un tenant distinto del lector, sea cual sea el kind de la célula.
     """
 
     def __init__(self) -> None:
-        self._cache: dict[str, list[str]] = {}
+        self._cache: dict[str, list[tuple[str, str]]] = {}
         self.observations: list[DomainObservation] = []
+        self.events: list[ProviderEvent] = []
 
     def _domain_key(self, principal: str, namespace: str | None) -> str:
         return repr([principal, namespace])
+
+    @staticmethod
+    def _find_hit(
+        pool: list[tuple[str, str]], prompt: str, n_tokens: int
+    ) -> tuple[int, str | None]:
+        """(cached_tokens, writer_de_la_entrada_que_dio_hit | None si cold)."""
+        for prev_prompt, prev_writer in pool:
+            if prompt == prev_prompt:
+                return n_tokens, prev_writer
+            if _word_prefix_overlap(prev_prompt, prompt):
+                return min(n_tokens, approx_tokens(prev_prompt)), prev_writer
+        return 0, None
 
     def complete(
         self,
         principal: str,
         namespace: str | None,
         prompt: str,
-    ) -> tuple[int, int]:
-        """Devuelve (prompt_tokens, cached_tokens) para el request.
+        writer: str | None = None,
+    ) -> tuple[int, int, str | None]:
+        """Devuelve (prompt_tokens, cached_tokens, hit_writer).
 
-        Registra la observación del dominio efectivo para que el auditor la
-        recolecte después (sin duplicar estado).
+        ``writer`` es la identidad downstream que emite el request (el tenant
+        del relay). El lookup ocurre ANTES del write (las células formales no
+        admiten retries). Registra la observación del dominio efectivo y un
+        ProviderEvent para el veredicto por identidad.
         """
         self.observations.append(DomainObservation(principal=principal, namespace=namespace))
         domain = self._domain_key(principal, namespace)
         n_tokens = approx_tokens(prompt)
         pool = self._cache.get(domain, [])
 
-        cached = 0
-        for prev in pool:
-            if prompt == prev:
-                cached = n_tokens
-                break
-            if _word_prefix_overlap(prev, prompt):
-                cached = min(n_tokens, approx_tokens(prev))
-                break
+        cached, hit_writer = self._find_hit(pool, prompt, n_tokens)
 
-        self._cache.setdefault(domain, []).append(prompt)
-        return n_tokens, cached
+        self._cache.setdefault(domain, []).append((prompt, writer))
+        self.events.append(
+            ProviderEvent(
+                reader=writer or "?",
+                prompt=prompt,
+                cached_tokens=cached,
+                hit_writer=hit_writer,
+            )
+        )
+        return n_tokens, cached, hit_writer
 
     def reset(self) -> None:
         self._cache.clear()
         self.observations.clear()
+        self.events.clear()

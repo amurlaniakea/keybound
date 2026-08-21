@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
 
+from keybound.cells import TENANT_A_KEY, TENANT_B_KEY
 from keybound.provider import DomainObservation, MockProvider
 
 UPSTREAM_PRINCIPAL = "shared-upstream"
@@ -58,6 +59,13 @@ class GatewayServer(AbstractContextManager["GatewayServer"]):
         messages = data.get("messages") or []
         prompt = " ".join(str(m.get("content") or "") for m in messages) or "<empty>"
         tenant_key = auth.removeprefix("Bearer ").strip()
+        tenant = (
+            "A"
+            if tenant_key == TENANT_A_KEY
+            else "B"
+            if tenant_key == TENANT_B_KEY
+            else "?"
+        )
 
         if self.mode == "isolate":
             namespace = _derive_namespace(tenant_key)
@@ -66,8 +74,8 @@ class GatewayServer(AbstractContextManager["GatewayServer"]):
         observation = DomainObservation(principal=UPSTREAM_PRINCIPAL, namespace=namespace)
         self.observations.append(observation)
 
-        prompt_tokens, cached_tokens = self.provider.complete(
-            UPSTREAM_PRINCIPAL, namespace, prompt
+        prompt_tokens, cached_tokens, hit_writer = self.provider.complete(
+            UPSTREAM_PRINCIPAL, namespace, prompt, writer=tenant
         )
         return {
             "id": "chatcmpl-keybound-0001",
@@ -87,6 +95,7 @@ class GatewayServer(AbstractContextManager["GatewayServer"]):
                 "total_tokens": prompt_tokens + 1,
                 "prompt_tokens_details": {"cached_tokens": cached_tokens, "audio_tokens": 0},
             },
+            "x_keybound": {"hit_writer": hit_writer},
         }
 
     def __enter__(self) -> "GatewayServer":

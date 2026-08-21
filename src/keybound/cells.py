@@ -78,6 +78,7 @@ class CellResult:
     prompt_tokens: int
     cached_tokens: int
     domain: DomainObservation
+    hit_writer: str | None = None  # rellenado por audit.py (veredicto por identidad)
 
 
 def run_cell(base_url: str, spec: CellSpec, timeout: float = 10.0) -> CellResult:
@@ -101,8 +102,8 @@ def run_cell(base_url: str, spec: CellSpec, timeout: float = 10.0) -> CellResult
     details = usage.get("prompt_tokens_details") or {}
     cached = _validate_cached(spec.id, details.get("cached_tokens"))
 
-    # El dominio efectivo lo observa el gateway; el orquestador lo cruza después.
-    # Aquí se devuelve con un placeholder que audit.py sustituye por la observación real.
+    # El dominio efectivo y el hit_writer los observa el gateway/provider; el
+    # orquestador los cruza después (audit.py).
     return CellResult(
         id=spec.id,
         tenant=spec.tenant,
@@ -111,6 +112,7 @@ def run_cell(base_url: str, spec: CellSpec, timeout: float = 10.0) -> CellResult
         prompt_tokens=usage.get("prompt_tokens", 0),
         cached_tokens=cached,
         domain=DomainObservation(principal="", namespace=None),  # se rellena en audit.py
+        hit_writer=(payload.get("x_keybound") or {}).get("hit_writer"),  # idem
     )
 
 
